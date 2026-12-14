@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AutoSplitOptions, AutoSplitResult, joinPath, linksInText, loadAutoSplit, planSplit, saveAutoSplit, stemOf } from "./autosplit";
 import { decodeAudio } from "./audio/decode";
 import { player } from "./audio/player";
 import { clipsFromRegions, cropClips, relabel, shiftClips, uniqueNames } from "./clips";
@@ -14,7 +15,7 @@ import { encodeWav } from "./dsp/wav";
 import { EqPanel } from "./components/EqPanel";
 import { GeneratePanel } from "./components/GeneratePanel";
 import { DEFAULT_EXPORT, ExportOptions, ExportPanel } from "./components/ExportPanel";
-import { LinksPanel } from "./components/LinksPanel";
+import { IncomingLinks, LinksPanel } from "./components/LinksPanel";
 import { MultibandPanel } from "./components/MultibandPanel";
 import { RackPanel } from "./components/RackPanel";
 import { SmartCutPanel } from "./components/SmartCutPanel";
@@ -60,6 +61,8 @@ export default function App() {
   const [fadeCurve, setFadeCurve] = useState<E.FadeCurve>("scurve");
   const [semitones, setSemitones] = useState(-12);
   const [normDb, setNormDb] = useState(-1);
+  const [autoSplit, setAutoSplitState] = useState<AutoSplitOptions>(loadAutoSplit);
+  const [incoming, setIncoming] = useState<IncomingLinks | null>(null);
   const views = useRef(new Map<string, Range>());
 
   const doc = docs.find((d) => d.id === activeId) ?? null;
@@ -107,11 +110,54 @@ export default function App() {
     setActiveId(d.id);
   }, []);
 
+  const setAutoSplit = (o: AutoSplitOptions) => {
+    setAutoSplitState(o);
+    saveAutoSplit(o);
+  };
+
+  /** Links dropped or pasted on the window go to the link pool, which pulls (and splits) them. */
+  const takeLinks = useCallback((urls: string[]) => {
+    if (!urls.length) return;
+    setLeftTab("links");
+    setIncoming({ urls, key: Date.now() + Math.random() });
+  }, []);
+
   useEffect(() => {
     let off: (() => void) | undefined;
-    listenForDrops(addFiles, setDropping).then((u) => (off = u));
-    return () => off?.();
-  }, [addFiles]);
+    let gone = false;
+    listenForDrops(addFiles, setDropping, takeLinks).then((u) => (gone ? u() : (off = u)));
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, [addFiles, takeLinks]);
+
+  // Ctrl+V outside a text box: a link on the clipboard is pulled, otherwise copied audio is pasted.
+  const pasteAudio = useRef<() => void>(() => {});
+  // True after audio is copied in the editor, until the user copies text or leaves the window.
+  // Then Ctrl+V pastes that audio even if an older link is still on the system clipboard.
+  const audioCopied = useRef(false);
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const urls = linksInText(e.clipboardData?.getData("text") ?? "");
+      e.preventDefault();
+      if (urls.length && !audioCopied.current) takeLinks(urls);
+      else pasteAudio.current();
+    };
+    const textCopied = () => (audioCopied.current = false);
+    window.addEventListener("paste", onPaste);
+    window.addEventListener("copy", textCopied);
+    window.addEventListener("cut", textCopied);
+    window.addEventListener("blur", textCopied);
+    return () => {
+      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("copy", textCopied);
+      window.removeEventListener("cut", textCopied);
+      window.removeEventListener("blur", textCopied);
+    };
+  }, [takeLinks]);
 
   const launched = useRef(false);
   useEffect(() => {
@@ -219,12 +265,14 @@ export default function App() {
 
   const copy = () => {
     if (!audio || !hasSel) return;
+    audioCopied.current = true;
     setClipboard(E.slice(audio, selection!.start, selection!.end));
     say("Copied");
   };
   const cut = () => {
     if (!audio || !doc || !hasSel) return;
     const { start, end } = selection!;
+    audioCopied.current = true;
     setClipboard(E.slice(audio, start, end));
     commit("Cut", E.deleteRange(audio, start, end), shiftClips(doc.clips, start, end - start, 0));
     setSelection(null);
@@ -244,6 +292,7 @@ export default function App() {
     commit("Paste", E.replaceRange(audio, s, e, part), shiftClips(doc.clips, s, e - s, lengthOf(part)));
     setSelection({ start: s, end: s + lengthOf(part) });
   };
+  pasteAudio.current = paste;
   const crop = () => {
     if (!audio || !doc || !hasSel) return;
     const { start, end } = selection!;
@@ -486,6 +535,48 @@ export default function App() {
     }
   };
 
+  /**
+   * Split pulled files into separate sounds: each file gets a sub-folder of `folder` holding one WAV
+   * per sound (and the whole file as WAV if asked), written with the Export settings.
+   */
+  const splitToFolder = async (files: LoadedFile[], folder: string): Promise<AutoSplitResult> => {
+    const result: AutoSplitResult = { files: 0, sounds: 0, folders: [] };
+    for (const f of files) {
+      let a: AudioData;
+      try {
+        a = await decodeAudio(f.bytes);
+      } catch (e) {
+        say(`Couldn't read ${f.name}: ${e instanceof Error ? e.message : e}`, true);
+        continue;
+      }
+      setBusy(`Splitting ${f.name}…`);
+      await new Promise((r) => setTimeout(r, 10)); // let the busy note paint
+      try {
+        const plan = planSplit(a, f.name, smart);
+        const dir = joinPath(folder, plan.folder);
+        if (autoSplit.saveFull || !plan.clips.length) await writeAudio(dir, `${plan.folder}_full`, render(a));
+        for (let i = 0; i < plan.clips.length; i++) {
+          const c = plan.clips[i];
+          setBusy(`Saving ${f.name}: ${i + 1} of ${plan.clips.length}…`);
+          await writeAudio(dir, c.name, render(E.slice(a, c.start, c.end)));
+        }
+        result.files++;
+        result.sounds += plan.clips.length;
+        result.folders.push(dir);
+        if (autoSplit.openInEditor) {
+          const d: Doc = { id: uid(), name: f.name, path: f.path, audio: a, clips: plan.clips, undo: [], redo: [], dirty: false };
+          setDocs((ds) => [...ds, d]);
+          setActiveId(d.id);
+          setPrefixes((p) => ({ ...p, [d.id]: plan.folder }));
+        }
+      } finally {
+        setBusy(null);
+      }
+    }
+    if (result.files) say(`Saved ${result.sounds} sound${result.sounds === 1 ? "" : "s"} from ${stemOf(files[0].name)}${files.length > 1 ? ` and ${files.length - 1} more` : ""}`);
+    return result;
+  };
+
   // ---------- Keyboard ----------
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e: KeyboardEvent) => {
@@ -502,7 +593,7 @@ export default function App() {
     if ((mod && k === "y") || (mod && e.shiftKey && k === "z")) return run(redo);
     if (mod && k === "x") return run(cut);
     if (mod && k === "c") return run(copy);
-    if (mod && k === "v") return run(paste);
+    if (mod && k === "v") return; // handled by the paste event, which can also carry a link
     if (mod && k === "a") return run(() => audio && setSelection({ start: 0, end: n }));
     if (mod && k === "o") return run(open);
     if (k === "delete" || k === "backspace") return run(del);
@@ -624,7 +715,7 @@ export default function App() {
             )}
           </div>
         ) : (
-          <LinksPanel onPulled={addFiles} />
+          <LinksPanel onPulled={addFiles} auto={autoSplit} onAutoChange={setAutoSplit} onSplit={splitToFolder} incoming={incoming} />
         )}
       </aside>
 
@@ -708,8 +799,8 @@ export default function App() {
           <div className="empty" onClick={open}>
             <div className="empty-inner">
               <div className="big">✂</div>
-              <h2>Drop audio files here</h2>
-              <p>or click to open. Detect separate sounds, name them by what they sound like, shape them with EQ and multiband dynamics, and export a folder of clips.</p>
+              <h2>Drop audio files or a link here</h2>
+              <p>or click to open. Detect separate sounds, name them by what they sound like, shape them with EQ and multiband dynamics, and export a folder of clips. Drop or paste a link and its sounds are pulled, split and saved to your folder.</p>
               <p className="muted small">Space play · drag to select · Ctrl+wheel zoom · D detect clips · Ctrl+Z undo</p>
             </div>
           </div>
@@ -807,7 +898,7 @@ export default function App() {
         </div>
       </aside>
 
-      {dropping && <div className="drop-overlay">Drop audio files to open them</div>}
+      {dropping && <div className="drop-overlay">Drop audio files to open them, or a link to pull its sounds</div>}
       {busy && rightTab !== "export" && <div className="busy">{busy}</div>}
       {toast && <div className={`toast${toast.error ? " error" : ""}`}>{toast.text}</div>}
     </div>

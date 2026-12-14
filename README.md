@@ -57,6 +57,13 @@ A desktop sound design editor built with Tauri. Drop in a recording, paste a lin
 - Exports the ticked clips, the selection, or the whole file as 16-bit, 24-bit or 32-bit float WAV, named after each clip, into a folder you choose. Existing files are never overwritten unless you turn that on.
 - Optional processing on export: run it through the EQ, multiband or the whole rack, trim silence, convert to mono, change the sample rate, normalize, and add short anti-click fades at the ends.
 
+**Drop a link, get a folder of sounds**
+- Drop a link anywhere on the window, paste it with Ctrl+V, or paste it in the box at the top of the Links tab. Sound Cutter pulls the audio behind it, cuts it into separate sounds with your Smart cut settings, and saves each sound as its own WAV in the folder you chose. Each source file gets its own sub-folder, with sounds named by what they sound like (`door-hits/door-hits_hit_bright_01.wav`).
+- The whole source is saved next to its sounds as `<name>_full.wav` (you can turn that off), and the file opens in the editor with its sounds marked so you can fix a cut and export again. Files are written with your Export settings (bit depth, normalize, rack and so on).
+- Turn off **Split into sounds** to just pull and open, as before.
+
+![Drop a link](docs/screenshots/10-drop-link.png)
+
 **Link pool**
 - Paste links and Sound Cutter pulls the audio behind them, then opens it ready to cut. A link straight to an audio file (MP3, WAV, OGG, FLAC, M4A, AIFF) is downloaded as is. For a web page or a podcast feed, it downloads the audio files the page serves directly: `<audio>` and `<source>` tags, links to audio files, `og:audio` tags and feed enclosures.
 - Streaming platforms such as YouTube, SoundCloud, Spotify, Bandcamp and Apple Music don't allow downloads, so their links are skipped with a short note. Streaming playlists (HLS and DASH) are skipped too. No cookies or sign-ins are sent, and a page that asks for a sign-in is skipped.
@@ -102,7 +109,7 @@ node scripts/make-demo-wav.mjs   # writes demo/sfx-demo.wav, a test strip of 9 s
 | Space | Play or stop |
 | L | Loop on or off |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
-| Ctrl+X / C / V | Cut / copy / paste |
+| Ctrl+X / C / V | Cut / copy / paste. Ctrl+V with a link on the clipboard pulls and splits it |
 | Delete | Delete the selection |
 | Ctrl+A | Select all |
 | Ctrl+O | Open files |
@@ -118,6 +125,7 @@ node scripts/make-demo-wav.mjs   # writes demo/sfx-demo.wav, a test strip of 9 s
 
 - `src/dsp/` holds all the audio processing in plain TypeScript: biquads, EQ, dynamics, multiband, the rack devices (`fx.ts`, `rack.ts`), noise (`noise.ts`), FFT, analysis, smart cut, clip naming, edits and the WAV codec.
 - `src/components/` holds the React UI: the waveform, the EQ, multiband, rack, generate, smart cut, export and links panels. `src/ai/prompts.ts` holds the game sound prompts.
+- `src/autosplit.ts` plans the drop-a-link split: links in dropped text, folder names and the clips for each file.
 - `src/platform.ts` switches between Tauri commands and browser fallbacks.
 - `src-tauri/` is the Rust side. It reads files, writes exports with safe file names, stores the links, pulls audio from them (`src-tauri/src/pull.rs`) and talks to the AI server (`src-tauri/src/ai.rs`).
 - `ai-server/` is a small Python server that runs the AI model.
