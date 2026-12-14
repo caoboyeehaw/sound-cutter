@@ -1,8 +1,81 @@
+mod files;
+mod links;
+
+use std::path::{Path, PathBuf};
+use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::{AppHandle, Manager};
+
+pub use links::Link;
+
+/// Read a whole file and hand the raw bytes to the web view (no JSON encoding).
+#[tauri::command]
+fn read_file(path: String) -> Result<Response, String> {
+    std::fs::read(&path).map(Response::new).map_err(|e| format!("{path}: {e}"))
+}
+
+fn header(request: &Request<'_>, key: &str) -> Result<String, String> {
+    let raw = request
+        .headers()
+        .get(key)
+        .ok_or_else(|| format!("missing {key} header"))?
+        .to_str()
+        .map_err(|e| e.to_string())?;
+    files::percent_decode(raw)
+}
+
+/// Write an exported clip. Body: raw WAV bytes. Headers: x-dir, x-name (percent-encoded), x-overwrite.
+/// Returns the path that was written.
+#[tauri::command]
+fn write_audio_file(request: Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw bytes".into());
+    };
+    let dir = PathBuf::from(header(&request, "x-dir")?);
+    let name = header(&request, "x-name")?;
+    let overwrite = header(&request, "x-overwrite").map(|v| v == "1").unwrap_or(false);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = files::target_path(&dir, &name, overwrite);
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn links_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("links.json"))
+}
+
+#[tauri::command]
+fn load_links(app: AppHandle) -> Result<Vec<Link>, String> {
+    links::load(&links_path(&app)?)
+}
+
+#[tauri::command]
+fn save_links(app: AppHandle, links: Vec<Link>) -> Result<(), String> {
+    links::save(&links_path(&app)?, &links)
+}
+
+/// Where links are kept, shown in the UI so the user can back the file up.
+#[tauri::command]
+fn links_file(app: AppHandle) -> Result<String, String> {
+    Ok(links_path(&app)?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn path_exists(path: String) -> bool {
+    Path::new(&path).exists()
+}
+
+/// Audio files passed on the command line ("Open with" / `sound-cutter a.wav b.wav`).
+#[tauri::command]
+fn startup_files() -> Vec<String> {
+    files::existing_files(std::env::args().skip(1))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![read_file, write_audio_file, load_links, save_links, links_file, path_exists, startup_files])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .expect("error while running Sound Cutter");
 }
