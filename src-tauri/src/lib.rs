@@ -1,3 +1,4 @@
+mod ai;
 mod files;
 mod links;
 mod pull;
@@ -80,6 +81,28 @@ fn pulled_folder(app: AppHandle) -> Result<String, String> {
     Ok(pulled_dir(&app)?.to_string_lossy().into_owned())
 }
 
+fn generated_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(ai::default_dir(&app.path().app_data_dir().map_err(|e| e.to_string())?))
+}
+
+/// Ask the AI sound server what it is running.
+#[tauri::command]
+async fn ai_health(client: tauri::State<'_, ai::AiClient>, server: String, token: String) -> Result<serde_json::Value, String> {
+    ai::health(&client, &server, &token).await
+}
+
+/// Generate a sound with the AI server and save it in the app's "generated" folder. Returns its path.
+#[tauri::command]
+async fn ai_generate(app: AppHandle, client: tauri::State<'_, ai::AiClient>, server: String, token: String, request: ai::GenerateRequest) -> Result<String, String> {
+    let dir = generated_dir(&app)?;
+    ai::generate(&client, &server, &token, &request, &dir).await.map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn generated_folder(app: AppHandle) -> Result<String, String> {
+    Ok(generated_dir(&app)?.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn path_exists(path: String) -> bool {
     Path::new(&path).exists()
@@ -96,9 +119,10 @@ pub fn run() {
     let client = pull::client().expect("HTTP client");
     tauri::Builder::default()
         .manage(client)
+        .manage(ai::client().expect("AI HTTP client"))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![read_file, write_audio_file, load_links, save_links, links_file, path_exists, startup_files, pull_link, pulled_folder])
+        .invoke_handler(tauri::generate_handler![read_file, write_audio_file, load_links, save_links, links_file, path_exists, startup_files, pull_link, pulled_folder, ai_health, ai_generate, generated_folder])
         .run(tauri::generate_context!())
         .expect("error while running Sound Cutter");
 }

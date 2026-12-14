@@ -224,3 +224,45 @@ export function declick(a: AudioData, ms = 2): AudioData {
   if (k < 2) return a;
   return fadeOut(fadeIn(a, 0, k, "linear"), n - k, n, "linear");
 }
+
+/**
+ * Turn the range [start, end) into a seamless loop: the audio just after `end` (or, if there isn't enough,
+ * the last `crossfadeMs` of the range) is faded into the head with an equal-power crossfade.
+ * Returns only the loop, ready to repeat without a click.
+ */
+export function makeLoop(a: AudioData, start: number, end: number, crossfadeMs = 150): AudioData {
+  const n = lengthOf(a);
+  start = Math.max(0, Math.min(n, start));
+  end = Math.max(start, Math.min(n, end));
+  const len = end - start;
+  let x = Math.round((crossfadeMs / 1000) * a.sampleRate);
+  if (len < 4) return slice(a, start, end);
+  const after = n - end;
+  if (after >= x && x <= len / 2) {
+    // Use the audio after the loop: the loop keeps its full length.
+    const out = slice(a, start, end);
+    for (let c = 0; c < out.channels.length; c++) {
+      const src = a.channels[c];
+      const ch = out.channels[c];
+      for (let i = 0; i < x; i++) {
+        const t = (i + 0.5) / x;
+        ch[i] = src[start + i] * Math.sin((t * Math.PI) / 2) + src[end + i] * Math.cos((t * Math.PI) / 2);
+      }
+    }
+    return out;
+  }
+  // Not enough audio after the end: fold the loop's own tail onto its head (the loop gets shorter by x).
+  x = Math.min(x, Math.floor(len / 2));
+  const outLen = len - x;
+  const out = createAudio(a.sampleRate, a.channels.length, outLen);
+  for (let c = 0; c < out.channels.length; c++) {
+    const src = a.channels[c];
+    const ch = out.channels[c];
+    for (let i = 0; i < x; i++) {
+      const t = (i + 0.5) / x;
+      ch[i] = src[start + i] * Math.sin((t * Math.PI) / 2) + src[start + outLen + i] * Math.cos((t * Math.PI) / 2);
+    }
+    ch.set(src.subarray(start + x, start + outLen), x);
+  }
+  return out;
+}

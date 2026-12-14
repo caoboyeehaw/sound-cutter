@@ -8,11 +8,13 @@ interface Props {
   sampleRate: number;
   staticSpectrum: Float64Array | null; // dB, bins of a 4096 point FFT
   onChange: (eq: EqSettings) => void;
-  onPreview: () => void;
-  onApply: () => void;
-  bypass: boolean;
-  onBypass: (b: boolean) => void;
-  targetLabel: string;
+  onPreview?: () => void;
+  onApply?: () => void;
+  bypass?: boolean;
+  onBypass?: (b: boolean) => void;
+  targetLabel?: string;
+  /** Inside a rack device: no bypass, preview or apply of its own. */
+  embedded?: boolean;
 }
 
 const BAND_COLORS = ["#ff6b6b", "#ffa94d", "#ffd43b", "#69db7c", "#38d9a9", "#4dabf7", "#9775fa", "#f783ac"];
@@ -221,11 +223,11 @@ export function EqPanel(p: Props) {
 
   const b = p.eq.bands[selected];
   return (
-    <div className="panel eq-panel">
+    <div className={`panel eq-panel${p.embedded ? " embedded" : ""}`}>
       <div className="panel-head">
-        <h3>EQ Eight</h3>
+        {!p.embedded && <h3>EQ Eight</h3>}
         <div className="row gap">
-          <Toggle label="Bypass" value={p.bypass} onChange={p.onBypass} />
+          {!p.embedded && <Toggle label="Bypass" value={!!p.bypass} onChange={(v) => p.onBypass?.(v)} />}
           <select value={range} onChange={(e) => setRange(+e.target.value)} title="Display range">
             <option value={6}>±6 dB</option>
             <option value={12}>±12 dB</option>
@@ -282,12 +284,14 @@ export function EqPanel(p: Props) {
         <Param label="Q" value={b.q} min={0.1} max={18} log unit="" digits={2} onChange={(v) => setBand(selected, { q: v })} />
         <Param label="Output" value={p.eq.outputGain} min={-24} max={24} step={0.1} unit="dB" onChange={(v) => p.onChange({ ...p.eq, outputGain: v })} />
       </div>
+      {!p.embedded && (
       <div className="row gap actions">
         <button onClick={p.onPreview} title="Play the target through the EQ">▶ Preview</button>
         <button className="primary" onClick={p.onApply}>
           Apply to {p.targetLabel}
         </button>
       </div>
+      )}
     </div>
   );
 }
