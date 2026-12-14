@@ -1,5 +1,6 @@
 mod files;
 mod links;
+mod pull;
 
 use std::path::{Path, PathBuf};
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -59,6 +60,26 @@ fn links_file(app: AppHandle) -> Result<String, String> {
     Ok(links_path(&app)?.to_string_lossy().into_owned())
 }
 
+fn pulled_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(pull::default_dir(&app.path().app_data_dir().map_err(|e| e.to_string())?))
+}
+
+/// Pull the audio behind one link (a direct audio file, or audio files a page serves directly)
+/// into `dir`, or the app's "pulled" folder when `dir` is empty. Streaming platforms are refused.
+#[tauri::command]
+async fn pull_link(app: AppHandle, client: tauri::State<'_, reqwest::Client>, url: String, dir: Option<String>) -> Result<pull::PullResult, String> {
+    let dir = match dir {
+        Some(d) if !d.trim().is_empty() => PathBuf::from(d),
+        _ => pulled_dir(&app)?,
+    };
+    Ok(pull::pull(&client, &url, &dir).await)
+}
+
+#[tauri::command]
+fn pulled_folder(app: AppHandle) -> Result<String, String> {
+    Ok(pulled_dir(&app)?.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn path_exists(path: String) -> bool {
     Path::new(&path).exists()
@@ -72,10 +93,12 @@ fn startup_files() -> Vec<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let client = pull::client().expect("HTTP client");
     tauri::Builder::default()
+        .manage(client)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![read_file, write_audio_file, load_links, save_links, links_file, path_exists, startup_files])
+        .invoke_handler(tauri::generate_handler![read_file, write_audio_file, load_links, save_links, links_file, path_exists, startup_files, pull_link, pulled_folder])
         .run(tauri::generate_context!())
         .expect("error while running Sound Cutter");
 }

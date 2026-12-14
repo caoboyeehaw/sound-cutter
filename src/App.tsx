@@ -561,7 +561,7 @@ export default function App() {
             )}
           </div>
         ) : (
-          <LinksPanel />
+          <LinksPanel onPulled={addFiles} />
         )}
       </aside>
 

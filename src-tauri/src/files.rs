@@ -45,7 +45,13 @@ pub fn with_extension(name: &str, ext: &str) -> String {
 /// The path a clip will be written to. When `overwrite` is false and the file exists,
 /// `-2`, `-3`, ... is added before the extension.
 pub fn target_path(dir: &Path, name: &str, overwrite: bool) -> PathBuf {
-    let safe = with_extension(&sanitize_file_name(name), "wav");
+    unique_path(dir, &with_extension(&sanitize_file_name(name), "wav"), overwrite)
+}
+
+/// `dir/name`, or `dir/name-2.ext`, `-3`, ... when that file exists and `overwrite` is false.
+/// `name` is sanitized again here, so it can never point outside `dir`.
+pub fn unique_path(dir: &Path, name: &str, overwrite: bool) -> PathBuf {
+    let safe = sanitize_file_name(name);
     let first = dir.join(&safe);
     if overwrite || !first.exists() {
         return first;

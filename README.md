@@ -1,8 +1,10 @@
 # Sound Cutter
 
-A desktop sound design editor built with Tauri. Drop in a recording, let it find and name every sound in it, shape them with EQ and multiband compression, and export each one as its own WAV file.
+A desktop sound design editor built with Tauri. Drop in a recording or paste a link to one, let it find and name every sound in it, shape them with EQ and multiband compression, and export each one as its own WAV file.
 
 ![Smart cut](docs/screenshots/02-detect.png)
+
+![Link pool](docs/screenshots/06-link-pool.png)
 
 ## What it does
 
@@ -33,9 +35,11 @@ A desktop sound design editor built with Tauri. Drop in a recording, let it find
 - Exports the ticked clips, the selection, or the whole file as 16-bit, 24-bit or 32-bit float WAV, named after each clip, into a folder you choose. Existing files are never overwritten unless you turn that on.
 - Optional processing on export: run it through the EQ and multiband, trim silence, convert to mono, change the sample rate, normalize, and add short anti-click fades at the ends.
 
-**Links**
-- A saved list of links with titles, notes and tags, plus search, open in browser and copy. The list is stored in `links.json` in the app's data folder.
-- The links are only a list. The app does not download or pull audio from any site. All audio processing works on files on your computer.
+**Link pool**
+- Paste links and Sound Cutter pulls the audio behind them, then opens it ready to cut. A link straight to an audio file (MP3, WAV, OGG, FLAC, M4A, AIFF) is downloaded as is. For a web page or a podcast feed, it downloads the audio files the page serves directly: `<audio>` and `<source>` tags, links to audio files, `og:audio` tags and feed enclosures.
+- Streaming platforms such as YouTube, SoundCloud, Spotify, Bandcamp and Apple Music don't allow downloads, so their links are skipped with a short note. Streaming playlists (HLS and DASH) are skipped too. No cookies or sign-ins are sent, and a page that asks for a sign-in is skipped.
+- Pulled files are saved in the app's `pulled` folder. Links keep their titles, notes and tags, and you can search them, open them in the browser and copy them. The list is stored in `links.json` in the app's data folder.
+- Only pull audio you have the right to use.
 
 ## Running it
 
@@ -52,7 +56,7 @@ To build an installer for your machine:
 npm run tauri build
 ```
 
-The UI also runs in a plain browser for quick testing. There, files open through a file picker, exports download, and links are kept in local storage:
+The UI also runs in a plain browser for quick testing. There, files open through a file picker, exports download, links are kept in local storage, and pulling audio from links is off:
 
 ```
 npm run dev
@@ -92,7 +96,7 @@ node scripts/make-demo-wav.mjs   # writes demo/sfx-demo.wav, a test strip of 9 s
 - `src/dsp/` holds all the audio processing in plain TypeScript: biquads, EQ, dynamics, multiband, FFT, analysis, smart cut, clip naming, edits and the WAV codec.
 - `src/components/` holds the React UI: the waveform, the EQ, multiband, smart cut, export and links panels.
 - `src/platform.ts` switches between Tauri commands and browser fallbacks.
-- `src-tauri/` is the Rust side. It reads files, writes exports with safe file names, and stores the links.
+- `src-tauri/` is the Rust side. It reads files, writes exports with safe file names, stores the links and pulls audio from them (`src-tauri/src/pull.rs`).
 
 ## Still to do
 

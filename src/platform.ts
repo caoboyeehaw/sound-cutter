@@ -123,6 +123,34 @@ export async function openExternal(url: string): Promise<void> {
   }
 }
 
+export type PullStatus = "ok" | "blocked" | "login" | "noAudio" | "error";
+
+export interface PullResult {
+  url: string;
+  status: PullStatus;
+  message: string;
+  files: { source: string; path: string; name: string; bytes: number }[];
+  skipped: string[];
+}
+
+/**
+ * Pull the audio behind a link into the pulled-audio folder: the file itself when the link is an
+ * audio file, or the audio files a page serves directly. Streaming platforms are refused.
+ */
+export async function pullLink(url: string): Promise<PullResult> {
+  if (!isTauri) {
+    return { url, status: "error", message: "Pulling audio from links works in the desktop app.", files: [], skipped: [] };
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<PullResult>("pull_link", { url, dir: null });
+}
+
+export async function pulledFolder(): Promise<string> {
+  if (!isTauri) return "";
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("pulled_folder");
+}
+
 /** Files given on the command line when the app was launched (Tauri only). */
 export async function startupFiles(): Promise<LoadedFile[]> {
   if (!isTauri) return [];
