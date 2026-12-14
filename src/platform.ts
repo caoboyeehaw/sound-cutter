@@ -193,3 +193,101 @@ export async function listenForDrops(onFiles: (files: LoadedFile[]) => void, onH
     window.removeEventListener("drop", drop);
   };
 }
+
+// ---------- AI sound server ----------
+
+export interface AiSettings {
+  server: string;
+  token: string;
+}
+
+export const DEFAULT_AI: AiSettings = { server: "http://127.0.0.1:7865", token: "" };
+
+export interface AiHealth {
+  ok: boolean;
+  model: string;
+  backend?: string;
+  license?: string;
+  sampleRate?: number;
+  maxSeconds?: number;
+  busy?: boolean;
+}
+
+export interface AiRequest {
+  prompt: string;
+  negativePrompt: string;
+  seconds: number;
+  steps: number;
+  cfg: number;
+  seed: number | null;
+}
+
+const AI_KEY = "sound-cutter.ai";
+
+export function loadAiSettings(): AiSettings {
+  try {
+    return { ...DEFAULT_AI, ...JSON.parse(localStorage.getItem(AI_KEY) ?? "{}") };
+  } catch {
+    return DEFAULT_AI;
+  }
+}
+
+export function saveAiSettings(s: AiSettings) {
+  localStorage.setItem(AI_KEY, JSON.stringify(s));
+}
+
+const aiUrl = (server: string, path: string) => {
+  const base = /^[a-z]+:\/\//i.test(server.trim()) ? server.trim() : `http://${server.trim()}`;
+  return base.replace(/\/+$/, "") + "/" + path;
+};
+const aiHeaders = (token: string): Record<string, string> => (token.trim() ? { Authorization: `Bearer ${token.trim()}` } : {});
+
+async function aiError(r: Response): Promise<string> {
+  try {
+    const j = await r.json();
+    if (j?.error) return String(j.error);
+  } catch {
+    /* not json */
+  }
+  return r.status === 401 ? "The AI server refused the token." : `The AI server answered ${r.status}`;
+}
+
+export async function aiHealth(s: AiSettings): Promise<AiHealth> {
+  if (isTauri) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<AiHealth>("ai_health", { server: s.server, token: s.token });
+  }
+  let r: Response;
+  try {
+    r = await fetch(aiUrl(s.server, "health"), { headers: aiHeaders(s.token) });
+  } catch {
+    throw new Error(`Can't reach the AI server at ${s.server}.`);
+  }
+  if (!r.ok) throw new Error(await aiError(r));
+  return r.json();
+}
+
+/** Generate a sound. In the desktop app it is saved to the "generated" folder first. */
+export async function aiGenerate(s: AiSettings, req: AiRequest): Promise<LoadedFile> {
+  if (isTauri) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const path = await invoke<string>("ai_generate", { server: s.server, token: s.token, request: req });
+    const [file] = await readPaths([path]);
+    return file;
+  }
+  let r: Response;
+  try {
+    r = await fetch(aiUrl(s.server, "generate"), { method: "POST", headers: { "Content-Type": "application/json", ...aiHeaders(s.token) }, body: JSON.stringify(req) });
+  } catch {
+    throw new Error(`Can't reach the AI server at ${s.server}.`);
+  }
+  if (!r.ok) throw new Error(await aiError(r));
+  const name = (req.prompt.toLowerCase().match(/[a-z0-9]+/g) ?? ["generated"]).slice(0, 6).join("_") + ".wav";
+  return { name, bytes: new Uint8Array(await r.arrayBuffer()) };
+}
+
+export async function generatedFolder(): Promise<string> {
+  if (!isTauri) return "";
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("generated_folder");
+}

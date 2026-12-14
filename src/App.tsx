@@ -8,18 +8,21 @@ import * as E from "./dsp/edit";
 import { EqSettings, applyEq, defaultEq, isEqActive } from "./dsp/eq";
 import { averageSpectrumDb } from "./dsp/fft";
 import { MultibandSettings, applyMultiband, defaultMultiband } from "./dsp/multiband";
+import { Rack, emptyRack, isRackActive, runRack } from "./dsp/rack";
 import { DEFAULT_SMART_CUT, SmartCutParams, smartCut } from "./dsp/smartcut";
 import { encodeWav } from "./dsp/wav";
 import { EqPanel } from "./components/EqPanel";
+import { GeneratePanel } from "./components/GeneratePanel";
 import { DEFAULT_EXPORT, ExportOptions, ExportPanel } from "./components/ExportPanel";
 import { LinksPanel } from "./components/LinksPanel";
 import { MultibandPanel } from "./components/MultibandPanel";
+import { RackPanel } from "./components/RackPanel";
 import { SmartCutPanel } from "./components/SmartCutPanel";
 import { Overview, Waveform, formatTime } from "./components/Waveform";
 import { LoadedFile, isTauri, listenForDrops, pickAudioFiles, pickExportFolder, startupFiles, writeAudio } from "./platform";
 import { Clip, Doc, Range, uid } from "./types";
 
-type RightTab = "cut" | "eq" | "dyn" | "export";
+type RightTab = "cut" | "eq" | "dyn" | "rack" | "gen" | "export";
 type LeftTab = "files" | "links";
 const HISTORY = 40;
 
@@ -38,6 +41,9 @@ export default function App() {
   const [mb, setMb] = useState<MultibandSettings>(defaultMultiband);
   const [mbBypass, setMbBypass] = useState(false);
   const [mbReduction, setMbReduction] = useState<[number, number, number] | null>(null);
+  const [rack, setRack] = useState<Rack>(emptyRack);
+  const [rackBypass, setRackBypass] = useState(false);
+  const [rackReduction, setRackReduction] = useState<Record<string, number>>({});
   const [smart, setSmart] = useState<SmartCutParams>(DEFAULT_SMART_CUT);
   const [prefixes, setPrefixes] = useState<Record<string, string>>({});
   const [exportOpts, setExportOpts] = useState<ExportOptions>(DEFAULT_EXPORT);
@@ -93,6 +99,13 @@ export default function App() {
     },
     [say],
   );
+
+  /** Open generated audio as a new, unsaved document. */
+  const createDoc = useCallback((name: string, a: AudioData) => {
+    const d: Doc = { id: uid(), name, audio: a, clips: [], undo: [], redo: [], dirty: true };
+    setDocs((ds) => [...ds, d]);
+    setActiveId(d.id);
+  }, []);
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -282,6 +295,55 @@ export default function App() {
     edit(label, (a, s, e) => E.mapRange(a, s, e, (part) => process(part, useEq, useMb)));
   };
 
+  const runRackOn = (part: AudioData, withTail: boolean) => {
+    const r = runRack(rack, part, withTail);
+    setRackReduction(r.reduction);
+    return r.audio;
+  };
+
+  const previewRack = () => {
+    if (!audio) return;
+    if (player.previewing) {
+      player.stop();
+      return;
+    }
+    const [s, e] = target;
+    const part = E.slice(audio, s, e);
+    const out = rackBypass ? part : runRackOn(part, !hasSel);
+    player.play(out, 0, lengthOf(out), loop, true);
+    setPlaying(true);
+  };
+
+  const applyRack = () => {
+    if (!audio || !doc || rackBypass || !isRackActive(rack)) return;
+    if (!hasSel && rack.tailSec > 0) {
+      // Whole file with a tail: the file gets longer so reverb and delay can ring out.
+      commit("Rack", runRackOn(audio, true), doc.clips);
+    } else {
+      edit("Rack", (a, s, e) => E.mapRange(a, s, e, (part) => runRackOn(part, false)));
+    }
+  };
+
+  const makeLoop = () => {
+    if (!audio || !doc) return;
+    const [s, e] = target;
+    if (e - s < audio.sampleRate * 0.1) return say("Select at least 0.1 s to make a loop", true);
+    const xfade = Math.min(500, ((e - s) / audio.sampleRate) * 125);
+    const out = E.makeLoop(audio, s, e, xfade);
+    commit("Make loop", out, cropClips(doc.clips, s, s + lengthOf(out)));
+    setSelection(null);
+    setCursor(0);
+    changeView({ start: 0, end: lengthOf(out) });
+    setLoop(true);
+    say(`Loop ready (${(lengthOf(out) / audio.sampleRate).toFixed(2)} s). Press L to loop playback.`);
+  };
+
+  const previewSound = (a: AudioData) => {
+    player.stop();
+    player.play(a, 0, lengthOf(a), false, true);
+    setPlaying(true);
+  };
+
   // ---------- Transport ----------
   const play = () => {
     if (!audio) return;
@@ -384,6 +446,7 @@ export default function App() {
   const render = (part: AudioData) => {
     let a = part;
     if (exportOpts.applyEq || exportOpts.applyMultiband) a = process(a, exportOpts.applyEq, exportOpts.applyMultiband);
+    if (exportOpts.applyRack && !rackBypass && isRackActive(rack)) a = runRack(rack, a, true).audio;
     if (exportOpts.trimSilence) a = E.trimSilence(a, -60, 3);
     if (exportOpts.mono && a.channels.length > 1) a = E.toMono(a);
     if (exportOpts.sampleRate && exportOpts.sampleRate !== a.sampleRate) a = E.convertSampleRate(a, exportOpts.sampleRate);
@@ -598,6 +661,9 @@ export default function App() {
                 <button onClick={del} disabled={!hasSel} title="Delete">Delete</button>
                 <button onClick={crop} disabled={!hasSel} title="Keep only the selection">Trim to sel</button>
                 <button onClick={autoTrim} title="Remove silence at the start and end of the file">Trim silence</button>
+                <button onClick={makeLoop} title="Crop to the selection (or keep the whole file) and crossfade the end into the start so it repeats without a click">
+                  Make loop
+                </button>
               </div>
               <div className="group">
                 <span className="group-label">Shape · {targetLabel}</span>
@@ -652,13 +718,17 @@ export default function App() {
 
       <aside className="right">
         <div className="tabs">
-          <button className={rightTab === "cut" ? "sel" : ""} onClick={() => setRightTab("cut")}>Smart cut</button>
+          <button className={rightTab === "cut" ? "sel" : ""} onClick={() => setRightTab("cut")}>Cut</button>
           <button className={rightTab === "eq" ? "sel" : ""} onClick={() => setRightTab("eq")}>EQ</button>
           <button className={rightTab === "dyn" ? "sel" : ""} onClick={() => setRightTab("dyn")}>Multiband</button>
+          <button className={rightTab === "rack" ? "sel" : ""} onClick={() => setRightTab("rack")}>Rack</button>
+          <button className={rightTab === "gen" ? "sel" : ""} onClick={() => setRightTab("gen")}>Generate</button>
           <button className={rightTab === "export" ? "sel" : ""} onClick={() => setRightTab("export")}>Export</button>
         </div>
         <div className="right-body">
-          {!audio && rightTab !== "export" ? (
+          {rightTab === "gen" ? (
+            <GeneratePanel onCreate={createDoc} onPreview={previewSound} say={say} />
+          ) : !audio && rightTab !== "export" ? (
             <p className="hint pad">Open a file to use these tools.</p>
           ) : rightTab === "cut" && doc ? (
             <SmartCutPanel
@@ -691,6 +761,19 @@ export default function App() {
               bypass={eqBypass}
               onBypass={setEqBypass}
               targetLabel={targetLabel}
+            />
+          ) : rightTab === "rack" ? (
+            <RackPanel
+              rack={rack}
+              onChange={setRack}
+              sampleRate={fs}
+              reduction={rackReduction}
+              onPreview={previewRack}
+              onApply={applyRack}
+              bypass={rackBypass}
+              onBypass={setRackBypass}
+              targetLabel={targetLabel}
+              tailApplies={!hasSel}
             />
           ) : rightTab === "dyn" ? (
             <MultibandPanel

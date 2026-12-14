@@ -17,6 +17,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: AI server tests
+        working-directory: ai-server
+        run: python3 -m unittest test_server.py
       - name: Linux packages for Tauri
         run: |
           sudo apt-get update

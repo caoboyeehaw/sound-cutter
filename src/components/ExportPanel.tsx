@@ -10,6 +10,7 @@ export interface ExportOptions {
   trimSilence: boolean;
   applyEq: boolean;
   applyMultiband: boolean;
+  applyRack: boolean;
   sampleRate: number; // 0 = keep
   mono: boolean;
   overwrite: boolean;
@@ -23,6 +24,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   trimSilence: false,
   applyEq: false,
   applyMultiband: false,
+  applyRack: false,
   sampleRate: 0,
   mono: false,
   overwrite: false,
@@ -76,6 +78,7 @@ export function ExportPanel(p: Props) {
         <Toggle label="Normalize" value={p.opts.normalize} onChange={(v) => set({ normalize: v })} />
         <Toggle label="Through EQ" value={p.opts.applyEq} onChange={(v) => set({ applyEq: v })} title="Render each clip through the current EQ settings" />
         <Toggle label="Through multiband" value={p.opts.applyMultiband} onChange={(v) => set({ applyMultiband: v })} title="Render each clip through the current multiband settings" />
+        <Toggle label="Through rack" value={p.opts.applyRack} onChange={(v) => set({ applyRack: v })} title="Render each clip through the device rack, with its tail" />
         {isTauri && <Toggle label="Overwrite" value={p.opts.overwrite} onChange={(v) => set({ overwrite: v })} title="Replace files with the same name instead of adding -2, -3" />}
       </div>
       {p.opts.normalize && <Param label="Peak" value={p.opts.normalizeDb} min={-24} max={0} step={0.1} unit="dBFS" onChange={(v) => set({ normalizeDb: v })} />}

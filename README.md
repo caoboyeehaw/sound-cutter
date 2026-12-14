@@ -1,10 +1,14 @@
 # Sound Cutter
 
-A desktop sound design editor built with Tauri. Drop in a recording or paste a link to one, let it find and name every sound in it, shape them with EQ and multiband compression, and export each one as its own WAV file.
+A desktop sound design editor built with Tauri. Drop in a recording, paste a link to one, or make a sound from noise or with AI. Let it find and name every sound, shape them with a device rack (EQ, compressor, limiter, transient shaper, saturation, reverb and more), and export each one as its own WAV file.
 
 ![Smart cut](docs/screenshots/02-detect.png)
 
 ![Link pool](docs/screenshots/06-link-pool.png)
+
+![Device rack](docs/screenshots/07-rack.png)
+
+![AI sounds](docs/screenshots/09-ai-generate.png)
 
 ## What it does
 
@@ -31,9 +35,27 @@ A desktop sound design editor built with Tauri. Drop in a recording or paste a l
 - A transfer curve and gain reduction meter for each band.
 - Presets: Neutral, Glue, Punch, Squash (an aggressive upward and downward style) and Tame highs.
 
+**Device rack**
+- A chain of devices, like a track's device view in a DAW. Add, reorder, switch off and remove devices, see each one's gain reduction, then Preview or Apply to the selection or the whole file.
+- Devices: EQ Eight, Filter (low, high or band pass, 12 or 24 dB/oct), Compressor (peak or RMS, knee, sidechain low cut, parallel mix), Transient Shaper (attack and sustain in the style of SPL's Transient Designer), Multiband, Saturator (soft, tape, tube, hard and wavefolding, 4x oversampled), Gate (with hold and hysteresis), Limiter (lookahead brickwall that never goes over its ceiling), Utility (gain, width, pan, mono bass, polarity), Reverb, Delay (ping-pong) and Bitcrusher.
+- Tail: extra seconds added after the sound so reverb and delay ring out, when you apply to the whole file or export.
+- Ready-made chains: Punchy impact, Gunshot crack, Distant explosion, Radio voice (the 300-3200 Hz radio band the Ashes Unto Shadows voices use), Heavy engine, Clean UI click, Loud master and Lo-fi glitch.
+
+**Noise and textures**
+- White, pink, brown, blue, violet and velvet noise, with a filter that can sweep, an envelope (flat, decay, burst, swell), flutter, gusts and crackle. Same seed, same sound; "New variation" rolls a new one.
+- 28 presets: basic colours, wind, howling wind, rain, fire, surf, battlefield rumble, turbine whine, jet roar, rotor wash, steam, air brake, riser, downer, whoosh, explosion tail, debris, snare body, air burst, radio static, radio squelch, tape hiss and a UI tick. Loop presets come out ready to loop.
+
+**AI sounds**
+- Describe a sound and generate it with a Hugging Face text-to-audio model running on your own GPU through `ai-server/` (see [ai-server/README.md](ai-server/README.md)). The default model is [MOSS-SoundEffect v2.0](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect-v2.0): 48 kHz, up to 30 s, Apache-2.0, so the results can ship in a commercial game. Stable Audio Open 1.0 is there as an alternative.
+- 35 prompt starters for a modern military RTS: tank and autocannon fire, rifles, missiles and intercepts, explosions and armour hits, tank, IFV, helicopter and jet engine loops, flybys, ambience, radio and UI sounds.
+- Variations, seed, steps, guidance and length. Each result opens as a new file, trimmed, normalized and, for loops, crossfaded so it repeats cleanly. The originals are kept in the app's `generated` folder.
+
+**Loops**
+- Make loop crops to the selection and crossfades the end into the start, using the audio just after the selection when there is some, so engine, rotor and ambience loops repeat without a click.
+
 **Export**
 - Exports the ticked clips, the selection, or the whole file as 16-bit, 24-bit or 32-bit float WAV, named after each clip, into a folder you choose. Existing files are never overwritten unless you turn that on.
-- Optional processing on export: run it through the EQ and multiband, trim silence, convert to mono, change the sample rate, normalize, and add short anti-click fades at the ends.
+- Optional processing on export: run it through the EQ, multiband or the whole rack, trim silence, convert to mono, change the sample rate, normalize, and add short anti-click fades at the ends.
 
 **Link pool**
 - Paste links and Sound Cutter pulls the audio behind them, then opens it ready to cut. A link straight to an audio file (MP3, WAV, OGG, FLAC, M4A, AIFF) is downloaded as is. For a web page or a podcast feed, it downloads the audio files the page serves directly: `<audio>` and `<source>` tags, links to audio files, `og:audio` tags and feed enclosures.
@@ -67,8 +89,9 @@ You can also open files from the command line: `sound-cutter path/to/file.wav`. 
 ### Tests
 
 ```
-npm test                      # DSP, smart cut, naming and editing tests (Vitest)
-cd src-tauri && cargo test    # file naming and links storage tests
+npm test                      # DSP, rack devices, noise, smart cut, naming and editing tests (Vitest)
+cd src-tauri && cargo test    # file naming, links, link pulling and AI client tests
+cd ai-server && python -m unittest test_server.py   # AI server tests (no GPU needed)
 node scripts/make-demo-wav.mjs   # writes demo/sfx-demo.wav, a test strip of 9 sounds
 ```
 
@@ -93,15 +116,17 @@ node scripts/make-demo-wav.mjs   # writes demo/sfx-demo.wav, a test strip of 9 s
 
 ## How it's built
 
-- `src/dsp/` holds all the audio processing in plain TypeScript: biquads, EQ, dynamics, multiband, FFT, analysis, smart cut, clip naming, edits and the WAV codec.
-- `src/components/` holds the React UI: the waveform, the EQ, multiband, smart cut, export and links panels.
+- `src/dsp/` holds all the audio processing in plain TypeScript: biquads, EQ, dynamics, multiband, the rack devices (`fx.ts`, `rack.ts`), noise (`noise.ts`), FFT, analysis, smart cut, clip naming, edits and the WAV codec.
+- `src/components/` holds the React UI: the waveform, the EQ, multiband, rack, generate, smart cut, export and links panels. `src/ai/prompts.ts` holds the game sound prompts.
 - `src/platform.ts` switches between Tauri commands and browser fallbacks.
-- `src-tauri/` is the Rust side. It reads files, writes exports with safe file names, stores the links and pulls audio from them (`src-tauri/src/pull.rs`).
+- `src-tauri/` is the Rust side. It reads files, writes exports with safe file names, stores the links, pulls audio from them (`src-tauri/src/pull.rs`) and talks to the AI server (`src-tauri/src/ai.rs`).
+- `ai-server/` is a small Python server that runs the AI model.
 
 ## Still to do
 
 - Spectral view and spectral editing.
-- More than 3 multiband bands, and sidechain.
+- More than 3 multiband bands, and sidechain from another file.
+- Real-time rack playback. The rack renders the sound first, then plays it.
 - Batch processing a whole folder in one go.
 - Export to FLAC, MP3 or OGG.
 - A user-trainable clip naming model. The current naming is rule based.

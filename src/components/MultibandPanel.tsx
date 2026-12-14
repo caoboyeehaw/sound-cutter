@@ -7,11 +7,13 @@ interface Props {
   mb: MultibandSettings;
   onChange: (mb: MultibandSettings) => void;
   reduction: [number, number, number] | null;
-  onPreview: () => void;
-  onApply: () => void;
-  bypass: boolean;
-  onBypass: (b: boolean) => void;
-  targetLabel: string;
+  onPreview?: () => void;
+  onApply?: () => void;
+  bypass?: boolean;
+  onBypass?: (b: boolean) => void;
+  targetLabel?: string;
+  /** Inside a rack device: no bypass, preview or apply of its own. */
+  embedded?: boolean;
 }
 
 const COLORS = ["#ff8a5b", "#ffd166", "#5ec8f8"];
@@ -89,11 +91,11 @@ export function MultibandPanel(p: Props) {
   };
   const b = p.mb.bands[sel];
   return (
-    <div className="panel mb-panel">
+    <div className={`panel mb-panel${p.embedded ? " embedded" : ""}`}>
       <div className="panel-head">
-        <h3>Multiband</h3>
+        {!p.embedded && <h3>Multiband</h3>}
         <div className="row gap">
-          <Toggle label="Bypass" value={p.bypass} onChange={p.onBypass} />
+          {!p.embedded && <Toggle label="Bypass" value={!!p.bypass} onChange={(v) => p.onBypass?.(v)} />}
           <select value="" onChange={(e) => e.target.value && p.onChange(PRESETS[e.target.value](p.mb))}>
             <option value="">Presets…</option>
             {Object.keys(PRESETS).map((k) => (
@@ -138,12 +140,14 @@ export function MultibandPanel(p: Props) {
         <Param label="Makeup" value={b.makeupDb} min={-12} max={24} step={0.1} unit="dB" onChange={(v) => setBand(sel, { makeupDb: v })} />
         <Param label="Output" value={b.outputDb} min={-24} max={12} step={0.1} unit="dB" onChange={(v) => setBand(sel, { outputDb: v })} />
       </div>
+      {!p.embedded && (
       <div className="row gap actions">
         <button onClick={p.onPreview}>▶ Preview</button>
         <button className="primary" onClick={p.onApply}>
           Apply to {p.targetLabel}
         </button>
       </div>
+      )}
     </div>
   );
 }
