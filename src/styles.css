@@ -206,3 +206,17 @@ aside.right { grid-area: right; border-left: 1px solid var(--line); }
 .ai-status strong { color: var(--text); }
 .ai-settings { padding: 8px; background: var(--panel2); border-radius: 6px; }
 code { font-family: ui-monospace, monospace; font-size: 11px; background: #0f1116; padding: 0 3px; border-radius: 3px; }
+
+/* Drop a link: pull, split, save */
+.quick-drop { border: 2px dashed #8a6a1c; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 4px; background: #1f1c14; }
+.quick-drop.busy { border-color: var(--accent); }
+.quick-drop input.text { font-size: 14px; padding: 8px; }
+.quick-drop .hint { margin: 0; }
+.auto-split { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; padding: 8px; border-radius: 6px; background: var(--panel2); }
+.auto-split .toggle { align-self: flex-start; }
+.folder-row { align-items: center; }
+.folder-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
+.folder-path.set { font-family: ui-monospace, monospace; direction: rtl; text-align: left; }
+.links-panel > * { flex-shrink: 0; }
+.auto-split .hint { margin: 0; }
+.pull-status a { color: var(--blue); }

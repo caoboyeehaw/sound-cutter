@@ -2,6 +2,7 @@
  * Everything that touches the operating system goes through here, so the same UI runs
  * in the Tauri app (native dialogs, real folders) and in a plain browser (file inputs, downloads).
  */
+import { linksInText } from "./autosplit";
 import type { Link } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -158,31 +159,36 @@ export async function startupFiles(): Promise<LoadedFile[]> {
   return readPaths(await invoke<string[]>("startup_files"));
 }
 
-/** Calls `onFiles` when audio files are dropped on the window. Returns an unsubscribe function. */
-export async function listenForDrops(onFiles: (files: LoadedFile[]) => void, onHover: (over: boolean) => void): Promise<() => void> {
-  if (isTauri) {
-    const { getCurrentWebview } = await import("@tauri-apps/api/webview");
-    return getCurrentWebview().onDragDropEvent(async (e) => {
-      const p = e.payload;
-      if (p.type === "enter" || p.type === "over") onHover(true);
-      else if (p.type === "leave") onHover(false);
-      else if (p.type === "drop") {
-        onHover(false);
-        onFiles(await readPaths(p.paths));
-      }
-    });
-  }
+/**
+ * Calls `onFiles` when audio files are dropped on the window, and `onLinks` when links are
+ * dropped (dragged from a browser's address bar or a page). The desktop app turns off the
+ * native drop handler (dragDropEnabled: false) so the web view sees both kinds of drop.
+ * Returns an unsubscribe function.
+ */
+export async function listenForDrops(onFiles: (files: LoadedFile[]) => void, onHover: (over: boolean) => void, onLinks?: (urls: string[]) => void): Promise<() => void> {
   const over = (e: DragEvent) => {
     e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
     onHover(true);
   };
   const leave = (e: DragEvent) => {
     if (e.relatedTarget === null) onHover(false);
   };
   const drop = async (e: DragEvent) => {
+    // Let text boxes take dropped text the normal way.
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) {
+      onHover(false);
+      return;
+    }
     e.preventDefault();
     onHover(false);
-    onFiles(await filesFromList(e.dataTransfer?.files ?? null));
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const files = await filesFromList(dt.files);
+    if (files.length) return onFiles(files);
+    const links = linksInText(dt.getData("text/uri-list") || dt.getData("text/plain") || "");
+    if (links.length && onLinks) onLinks(links);
   };
   window.addEventListener("dragover", over);
   window.addEventListener("dragleave", leave);
@@ -192,6 +198,21 @@ export async function listenForDrops(onFiles: (files: LoadedFile[]) => void, onH
     window.removeEventListener("dragleave", leave);
     window.removeEventListener("drop", drop);
   };
+}
+
+/** Ask for the folder that split sounds go in. Returns null if cancelled (or in the browser). */
+export async function pickSplitFolder(): Promise<string | null> {
+  if (!isTauri) return null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const dir = await open({ directory: true, multiple: false, title: "Folder for split sounds" });
+  return typeof dir === "string" ? dir : null;
+}
+
+/** Show a folder in the system file manager. */
+export async function revealFolder(path: string): Promise<void> {
+  if (!isTauri || !path) return;
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  await revealItemInDir(path);
 }
 
 // ---------- AI sound server ----------
